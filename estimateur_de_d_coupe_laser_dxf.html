@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Estimateur Laser Pro - Multi DXF</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dxf-parser@1.1.2/dist/dxf-parser.js"></script>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen p-6 font-sans">
+
+    <div class="max-w-7xl mx-auto space-y-6">
+        
+        <!-- En-tête -->
+        <div class="bg-gray-800 p-6 rounded-lg shadow-lg border border-gray-700 flex flex-col md:flex-row justify-between items-center gap-4">
+            <div>
+                <h1 class="text-2xl font-bold text-blue-400">Estimateur Laser Pro</h1>
+                <p class="text-sm text-gray-400 mt-1">Optimisation des chutes (Combinaison Grande Tôle + Petit Format)</p>
+            </div>
+            <div class="flex gap-4">
+                <div class="text-right">
+                    <label class="block text-xs text-gray-400 uppercase">Taux Machine (€/h)</label>
+                    <input type="number" id="tauxHoraire" value="180" class="mt-1 w-24 bg-gray-700 border border-gray-600 rounded px-2 py-1 text-white text-right">
+                </div>
+                <div class="text-right">
+                    <label class="block text-xs text-gray-400 uppercase">Acier (€/kg)</label>
+                    <input type="number" id="prixAcier" value="2" step="0.1" class="mt-1 w-24 bg-gray-700 border border-gray-600 rounded px-2 py-1 text-white text-right">
+                </div>
+            </div>
+        </div>
+
+        <!-- Zone des fichiers -->
+        <div class="bg-gray-800 p-6 rounded-lg shadow-lg border border-gray-700">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-lg font-semibold text-white">Fichiers à découper</h2>
+                <button id="btnAjouterLigne" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded text-sm font-medium transition-colors">
+                    + Ajouter un fichier DXF
+                </button>
+            </div>
+
+            <div id="listeFichiers" class="space-y-4">
+                <!-- Les lignes de fichiers viendront s'insérer ici -->
+            </div>
+        </div>
+
+        <!-- Résumé global -->
+        <div class="bg-gray-800 p-6 rounded-lg shadow-lg border border-gray-700">
+            <h2 class="text-lg font-semibold text-white mb-4">Résumé du Devis & Planning</h2>
+            <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
+                <div class="bg-gray-700 p-4 rounded border border-gray-600">
+                    <p class="text-xs text-gray-400 uppercase">Poids Total Tôles</p>
+                    <p id="totalPoids" class="text-xl font-bold text-white mt-1">0.00 kg</p>
+                </div>
+                
+                <div class="bg-gray-700 p-4 rounded border border-gray-600">
+                    <p class="text-xs text-gray-400 uppercase">Temps Coupe (+20%)</p>
+                    <p id="totalTemps" class="text-xl font-bold text-gray-200 mt-1">0m 0s</p>
+                </div>
+
+                <div class="bg-yellow-900 p-4 rounded border border-yellow-600 shadow-[0_0_10px_rgba(202,138,4,0.2)]">
+                    <p class="text-xs text-yellow-200 uppercase">Temps Total Atelier</p>
+                    <p id="totalAtelier" class="text-xl font-bold text-white mt-1">0m 0s</p>
+                    <p id="detailAtelier" class="text-[10px] text-yellow-400 mt-1 uppercase">Inclut 0m de manutention</p>
+                </div>
+
+                <div class="bg-gray-700 p-4 rounded border border-gray-600">
+                    <p class="text-xs text-gray-400 uppercase">Coût Machine</p>
+                    <p id="totalCoupe" class="text-xl font-bold text-white mt-1">0.00 €</p>
+                </div>
+                <div class="bg-gray-700 p-4 rounded border border-gray-600">
+                    <p class="text-xs text-gray-400 uppercase">Coût Achat Acier</p>
+                    <p id="totalMatiere" class="text-xl font-bold text-white mt-1">0.00 €</p>
+                </div>
+                <div class="bg-gray-700 p-4 rounded border border-gray-600">
+                    <p class="text-xs text-gray-400 uppercase">Manutention</p>
+                    <p id="totalManutention" class="text-xl font-bold text-white mt-1">0.00 €</p>
+                    <p id="detailManutention" class="text-xs text-gray-500 mt-1">0 tôle(s) (45€/h)</p>
+                </div>
+                <div class="bg-blue-900 p-4 rounded border border-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.5)] lg:col-span-1 col-span-2">
+                    <p class="text-xs text-blue-200 uppercase">Total HTVA (+ 30€ fixes)</p>
+                    <p id="grandTotal" class="text-2xl font-bold text-white mt-1">30.00 €</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const laserParams = {
+            1: { speed: 50, pierceTime: 0.2 },
+            2: { speed: 40, pierceTime: 0.3 },
+            3: { speed: 40, pierceTime: 0.4 },
+            4: { speed: 31.66, pierceTime: 0.6 },
+            5: { speed: 28.33, pierceTime: 0.8 },
+            6: { speed: 25.00, pierceTime: 1.0 },
+            8: { speed: 16.66, pierceTime: 1.5 },
+            10: { speed: 13.33, pierceTime: 2.1 },
+            12: { speed: 13.33, pierceTime: 3.5 }
+        };
+
+        // Formats max : 2.5 x 1.25 m, avec la propriété 'area' pour les calculs de combinaison
+        const formatsStandards = [
+            { w: 500, h: 500, label: "0.5 x 0.5 m", area: 0.25 },
+            { w: 1000, h: 500, label: "1 x 0.5 m", area: 0.50 },
+            { w: 1000, h: 1000, label: "1 x 1 m", area: 1.00 },
+            { w: 2000, h: 1000, label: "2 x 1 m", area: 2.00 },
+            { w: 2500, h: 1250, label: "2.5 x 1.25 m", area: 3.125 }
+        ];
+
+        const TAUX_MANUTENTION = 45; // €/h
+        const TEMPS_MANUTENTION_MIN = 15; // minutes par tôle
+        const MAJORATION_TEMPS = 1.20; // +20% sur le temps de coupe
+
+        const listContainer = document.getElementById('listeFichiers');
+        let lignesData = [];
+
+        document.getElementById('btnAjouterLigne').addEventListener('click', creerLigneFichier);
+        document.getElementById('tauxHoraire').addEventListener('input', calculerTotalGlobal);
+        document.getElementById('prixAcier').addEventListener('input', calculerTotalGlobal);
+
+        creerLigneFichier();
+
+        function creerLigneFichier() {
+            const id = Date.now();
+            
+            const div = document.createElement('div');
+            div.className = "flex flex-col xl:flex-row gap-4 items-center bg-gray-700 p-4 rounded border border-gray-600";
+            div.innerHTML = `
+                <div class="w-full xl:w-48">
+                    <label class="block text-xs text-gray-400 mb-1">Épaisseur</label>
+                    <select class="w-full bg-gray-800 border border-gray-500 rounded px-3 py-2 text-white select-epaisseur">
+                        <option value="1">1 mm</option>
+                        <option value="2" selected>2 mm</option>
+                        <option value="3">3 mm</option>
+                        <option value="4">4 mm</option>
+                        <option value="5">5 mm</option>
+                        <option value="6">6 mm</option>
+                        <option value="8">8 mm</option>
+                        <option value="10">10 mm</option>
+                        <option value="12">12 mm</option>
+                    </select>
+                </div>
+                <div class="w-full xl:w-64">
+                    <label class="block text-xs text-gray-400 mb-1">Fichier DXF</label>
+                    <input type="file" accept=".dxf" class="w-full text-sm text-gray-300 file:mr-2 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-500 file-input">
+                </div>
+                <div class="w-full xl:w-auto flex-grow">
+                    <div class="hidden data-results grid grid-cols-2 sm:grid-cols-4 gap-4">
+                        <div>
+                            <p class="text-xs text-gray-400">Encombrement (+20mm)</p>
+                            <p class="text-sm font-semibold text-white val-box">--</p>
+                        </div>
+                        <div>
+                            <p class="text-xs text-blue-400">Tôle(s) à commander</p>
+                            <p class="text-[13px] font-bold text-blue-300 val-format">--</p>
+                        </div>
+                        <div>
+                            <p class="text-xs text-gray-400">Poids Total (Matière)</p>
+                            <p class="text-sm font-semibold text-white val-poids">-- kg</p>
+                        </div>
+                        <div>
+                            <p class="text-xs text-gray-400">Temps Coupe (+20%)</p>
+                            <p class="text-sm font-bold text-yellow-400 val-temps">--</p>
+                        </div>
+                    </div>
+                </div>
+                <button class="text-red-400 hover:text-red-300 px-2 py-2 btn-supprimer shrink-0" title="Supprimer">✖</button>
+            `;
+
+            listContainer.appendChild(div);
+
+            const rowData = { 
+                id: id, 
+                element: div, 
+                valid: false, 
+                epaisseur: 2, 
+                box: null, 
+                totalLengthMm: 0, 
+                pierceCount: 0, 
+                tempsMinutes: 0, 
+                matiereCost: 0, 
+                coupeCost: 0, 
+                poidsKg: 0,
+                nbTolesLigne: 0 
+            };
+            lignesData.push(rowData);
+
+            div.querySelector('.select-epaisseur').addEventListener('change', (e) => {
+                rowData.epaisseur = parseInt(e.target.value);
+                calculerLigne(rowData);
+            });
+
+            div.querySelector('.file-input').addEventListener('change', (e) => {
+                if (e.target.files.length > 0) {
+                    analyserDXF(e.target.files[0], rowData);
+                }
+            });
+
+            div.querySelector('.btn-supprimer').addEventListener('click', () => {
+                div.remove();
+                lignesData = lignesData.filter(r => r.id !== id);
+                calculerTotalGlobal();
+            });
+        }
+
+        function analyserDXF(file, rowData) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const parser = new window.DxfParser();
+                    const dxf = parser.parseSync(e.target.result);
+                    
+                    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                    let longueurTotale = 0;
+                    let amorcages = 0;
+
+                    const updateBox = (x, y) => {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    };
+
+                    dxf.entities.forEach(entity => {
+                        amorcages++;
+                        
+                        if (entity.type === 'LINE') {
+                            const dx = entity.vertices[1].x - entity.vertices[0].x;
+                            const dy = entity.vertices[1].y - entity.vertices[0].y;
+                            longueurTotale += Math.sqrt(dx*dx + dy*dy);
+                            updateBox(entity.vertices[0].x, entity.vertices[0].y);
+                            updateBox(entity.vertices[1].x, entity.vertices[1].y);
+                        } 
+                        else if (entity.type === 'CIRCLE') {
+                            longueurTotale += 2 * Math.PI * entity.radius;
+                            updateBox(entity.center.x - entity.radius, entity.center.y - entity.radius);
+                            updateBox(entity.center.x + entity.radius, entity.center.y + entity.radius);
+                        }
+                        else if (entity.type === 'ARC') {
+                            let angle = entity.endAngle - entity.startAngle;
+                            if (angle < 0) angle += 2 * Math.PI;
+                            longueurTotale += entity.radius * angle;
+                            updateBox(entity.center.x - entity.radius, entity.center.y - entity.radius);
+                            updateBox(entity.center.x + entity.radius, entity.center.y + entity.radius);
+                        }
+                        else if (entity.type === 'LWPOLYLINE' || entity.type === 'POLYLINE') {
+                            for (let i = 0; i < entity.vertices.length - 1; i++) {
+                                const dx = entity.vertices[i+1].x - entity.vertices[i].x;
+                                const dy = entity.vertices[i+1].y - entity.vertices[i].y;
+                                longueurTotale += Math.sqrt(dx*dx + dy*dy);
+                                updateBox(entity.vertices[i].x, entity.vertices[i].y);
+                            }
+                            if (entity.shape) { 
+                                const dx = entity.vertices[0].x - entity.vertices[entity.vertices.length-1].x;
+                                const dy = entity.vertices[0].y - entity.vertices[entity.vertices.length-1].y;
+                                longueurTotale += Math.sqrt(dx*dx + dy*dy);
+                            }
+                            updateBox(entity.vertices[entity.vertices.length-1].x, entity.vertices[entity.vertices.length-1].y);
+                        }
+                        else if (entity.type === 'SPLINE') {
+                            for (let i = 0; i < entity.controlPoints.length - 1; i++) {
+                                const dx = entity.controlPoints[i+1].x - entity.controlPoints[i].x;
+                                const dy = entity.controlPoints[i+1].y - entity.controlPoints[i].y;
+                                longueurTotale += Math.sqrt(dx*dx + dy*dy);
+                                updateBox(entity.controlPoints[i].x, entity.controlPoints[i].y);
+                            }
+                        }
+                    });
+
+                    rowData.totalLengthMm = longueurTotale;
+                    rowData.pierceCount = amorcages;
+                    
+                    // Ajout de 10mm de marge de chaque côté (+20mm au total)
+                    rowData.box = { 
+                        w: (maxX - minX) + 20, 
+                        h: (maxY - minY) + 20 
+                    };
+                    
+                    rowData.valid = true;
+                    calculerLigne(rowData);
+
+                } catch (err) {
+                    alert("Erreur de lecture du DXF.");
+                    rowData.valid = false;
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        function calculerLigne(row) {
+            if (!row.valid) return;
+
+            const params = laserParams[row.epaisseur];
+            const tauxHoraire = parseFloat(document.getElementById('tauxHoraire').value) || 0;
+            const prixKg = parseFloat(document.getElementById('prixAcier').value) || 0;
+
+            const timeCutSec = row.totalLengthMm / params.speed;
+            const timePierceSec = row.pierceCount * params.pierceTime;
+            
+            row.tempsMinutes = ((timeCutSec + timePierceSec) / 60) * MAJORATION_TEMPS;
+            row.coupeCost = (row.tempsMinutes / 60) * tauxHoraire;
+
+            let formatNom = "";
+            let surfaceM2 = 0;
+            let nbTolesLigne = 0;
+            
+            let rentreDansUnSeulFormat = false;
+
+            // 1. On cherche d'abord si ça rentre dans UN SEUL format standard
+            for (let f of formatsStandards) {
+                if ((row.box.w <= f.w && row.box.h <= f.h) || (row.box.w <= f.h && row.box.h <= f.w)) {
+                    formatNom = `1x [${f.label}]`;
+                    surfaceM2 = f.area;
+                    nbTolesLigne = 1;
+                    rentreDansUnSeulFormat = true;
+                    break;
+                }
+            }
+
+            // 2. Si ça ne rentre pas dans une seule tôle, on combine avec le reste
+            if (!rentreDansUnSeulFormat) {
+                const surfaceRequise = (row.box.w / 1000) * (row.box.h / 1000);
+                const areaMax = 3.125; // Surface d'une 2.5 x 1.25
+                
+                // Combien de grandes tôles entières ?
+                let nbGrandes = Math.floor(surfaceRequise / areaMax);
+                let resteSurface = surfaceRequise - (nbGrandes * areaMax);
+                
+                let nomReste = "";
+                let surfaceResteM2 = 0;
+                let nbReste = 0;
+
+                // On cherche la plus petite tôle standard pour absorber le reste
+                if (resteSurface > 0.001) {
+                    for (let f of formatsStandards) {
+                        if (f.area >= resteSurface) {
+                            nomReste = f.label;
+                            surfaceResteM2 = f.area;
+                            nbReste = 1;
+                            break;
+                        }
+                    }
+                    // Si le reste ne rentre dans rien (très rare), on ajoute une grande tôle
+                    if (nbReste === 0) {
+                        nomReste = "2.5 x 1.25 m";
+                        surfaceResteM2 = areaMax;
+                        nbReste = 1;
+                    }
+                }
+
+                nbTolesLigne = nbGrandes + nbReste;
+                surfaceM2 = (nbGrandes * areaMax) + surfaceResteM2;
+
+                // Formatage de l'affichage
+                if (nbGrandes > 0 && nbReste > 0) {
+                    formatNom = `${nbGrandes}x [2.5x1.25m]<br>+ 1x [${nomReste}]`;
+                } else if (nbGrandes > 0) {
+                    formatNom = `${nbGrandes}x [2.5x1.25m]`;
+                } else {
+                    formatNom = `1x [${nomReste}]`;
+                }
+            }
+
+            row.nbTolesLigne = nbTolesLigne;
+            row.poidsKg = surfaceM2 * row.epaisseur * 7.85;
+            row.matiereCost = row.poidsKg * prixKg; 
+
+            const ui = row.element;
+            ui.querySelector('.data-results').classList.remove('hidden');
+            ui.querySelector('.val-box').innerText = `${Math.round(row.box.w)} x ${Math.round(row.box.h)} mm`;
+            
+            const formatUI = ui.querySelector('.val-format');
+            formatUI.innerHTML = formatNom;
+            
+            // Code couleur orange si le fichier demande de combiner plusieurs tôles
+            if (nbTolesLigne > 1) {
+                formatUI.className = "text-[13px] font-bold text-orange-400 val-format leading-tight";
+            } else {
+                formatUI.className = "text-[13px] font-bold text-blue-300 val-format leading-tight";
+            }
+            
+            ui.querySelector('.val-poids').innerText = row.poidsKg.toFixed(1) + ' kg';
+            ui.querySelector('.val-temps').innerText = formatTime(row.tempsMinutes, false);
+
+            calculerTotalGlobal();
+        }
+
+        function calculerTotalGlobal() {
+            let totalMins = 0;
+            let totalMatiere = 0;
+            let totalCoupe = 0;
+            let totalPoids = 0;
+            let nbTolesGlobal = 0;
+
+            lignesData.forEach(row => {
+                if (row.valid) {
+                    const params = laserParams[row.epaisseur];
+                    const tauxHoraire = parseFloat(document.getElementById('tauxHoraire').value) || 0;
+                    const prixKg = parseFloat(document.getElementById('prixAcier').value) || 0;
+                    
+                    row.coupeCost = (row.tempsMinutes / 60) * tauxHoraire;
+                    row.matiereCost = row.poidsKg * prixKg;
+
+                    totalMins += row.tempsMinutes;
+                    totalMatiere += row.matiereCost;
+                    totalCoupe += row.coupeCost;
+                    totalPoids += row.poidsKg;
+                    
+                    nbTolesGlobal += row.nbTolesLigne;
+                }
+            });
+
+            // Calcul de la manutention avec le total exact de tôles combinées
+            const tempsManutentionMinutes = nbTolesGlobal * TEMPS_MANUTENTION_MIN;
+            const coutManutention = (tempsManutentionMinutes / 60) * TAUX_MANUTENTION;
+            
+            const tempsTotalAtelierMinutes = totalMins + tempsManutentionMinutes;
+
+            document.getElementById('totalTemps').innerText = formatTime(totalMins, false);
+            
+            document.getElementById('totalAtelier').innerText = formatTime(tempsTotalAtelierMinutes, true);
+            document.getElementById('detailAtelier').innerText = `Inclut ${formatTime(tempsManutentionMinutes, true)} de manutention`;
+            
+            document.getElementById('totalPoids').innerText = totalPoids.toFixed(1) + ' kg';
+            document.getElementById('totalCoupe').innerText = totalCoupe.toFixed(2) + ' €';
+            document.getElementById('totalMatiere').innerText = totalMatiere.toFixed(2) + ' €';
+            
+            document.getElementById('totalManutention').innerText = coutManutention.toFixed(2) + ' €';
+            document.getElementById('detailManutention').innerText = `${nbTolesGlobal} tôle(s) (45€/h)`;
+            
+            const grandTotal = totalCoupe + totalMatiere + coutManutention + 30; // 30€ fixes
+            document.getElementById('grandTotal').innerText = grandTotal.toFixed(2) + ' €';
+        }
+
+        function formatTime(minutesTotal, hideSecondsOnHours = false) {
+            const h = Math.floor(minutesTotal / 60);
+            const m = Math.floor(minutesTotal % 60);
+            const s = Math.round((minutesTotal % 1) * 60);
+            
+            if (h > 0) {
+                return hideSecondsOnHours ? `${h}h ${m}m` : `${h}h ${m}m ${s}s`;
+            }
+            return `${m}m ${s}s`;
+        }
+    </script>
+</body>
+</html>
